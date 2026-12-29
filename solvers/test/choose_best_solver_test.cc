@@ -221,7 +221,14 @@ TEST_F(ChooseBestSolverTest, MixedIntegerSemidefinite) {
   prog_.NewBinaryVariables<1>();
   prog_.AddPositiveSemidefiniteConstraint(
       prog_.NewSymmetricContinuousVariables<3>());
-  CheckBestSolver({scip_solver_.get()});
+  if (ScipSolver::is_available()) {
+    CheckBestSolver(ScipSolver::id());
+  } else {
+    DRAKE_EXPECT_THROWS_MESSAGE(
+        ChooseBestSolver(prog_),
+        "There is no available solver for the optimization program, please "
+        "manually instantiate MixedIntegerBranchAndBound.*");
+  }
   CheckGetAvailableSolvers(prog_);
   // With a quadratic objective this falls back to the kUnknown solver list,
   // where MOSEK would otherwise be considered before SCIP.
@@ -237,7 +244,7 @@ TEST_F(ChooseBestSolverTest, MixedIntegerLinearMatrixInequality) {
   prog_.AddLinearMatrixInequalityConstraint(x_[1] *
                                             Eigen::Matrix3d::Identity());
   EXPECT_FALSE(MosekSolver::ProgramAttributesSatisfied(prog_));
-  CheckBestSolver({scip_solver_.get()});
+  CheckGetAvailableSolvers(prog_);
 }
 
 TEST_F(ChooseBestSolverTest, QuadraticCostConicConstraint) {
