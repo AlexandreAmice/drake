@@ -236,7 +236,7 @@ TEST_F(ChooseBestSolverTest, MixedIntegerSemidefinite) {
   CheckBestSolver({scip_solver_.get()});
 }
 
-TEST_F(ChooseBestSolverTest, MixedIntegerLinearMatrixInequality) {
+TEST_F(ChooseBestSolverTest, MosekLowDimensionalMisdpAccepted) {
   prog_.NewBinaryVariables<1>();
   prog_.AddLinearMatrixInequalityConstraint(x_[0] *
                                             Eigen::Matrix2d::Identity());
