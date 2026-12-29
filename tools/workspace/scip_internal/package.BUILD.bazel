@@ -1,0 +1,99 @@
+# -*- bazel -*-
+
+load("@drake//tools/install:install.bzl", "install")
+load("@drake//tools/skylark:cc.bzl", "cc_library")
+load("@drake//tools/workspace:cmake_configure_file.bzl", "cmake_configure_file")
+
+licenses(["notice"])  # Apache-2.0
+
+package(default_visibility = ["//visibility:public"])
+
+# Use SoPlex for LP relaxations. Disable optional plugins
+# requiring additional dependencies, including symmetry detection.
+cmake_configure_file(
+    name = "configure",
+    src = "src/scip/config.h.in",
+    out = "src/scip/config.h",
+    defines = [
+        "CMAKE_BUILD_TYPE=Release",
+        "SCIP_VERSION_MAJOR=10",
+        "SCIP_VERSION_MINOR=1",
+        "SCIP_VERSION_PATCH=1",
+        "SCIP_VERSION_API=156",
+        "SCIP_ROUNDING_FE",
+        "SCIP_THREADSAFE",
+        "TPI_NONE",
+    ],
+)
+
+genrule(
+    name = "headers",
+    outs = [
+        "src/scip/buildflags.h",
+        "src/scip/githash.c",
+        "src/scip/scip_export.h",
+    ],
+    cmd = """
+        echo '#define SCIP_EXPORT' > $(location src/scip/scip_export.h)
+        echo '#define SCIP_GITHASH "unknown"' > $(location src/scip/githash.c)
+        cat > $(location src/scip/buildflags.h) <<'END'
+#define SCIP_BUILDFLAGS "Drake"
+#define SCIP_LPS "spx"
+#define SCIP_IPOPT "off"
+#define SCIP_CONOPT "off"
+END
+    """,
+)
+
+# Matches src/CMakeLists.txt for the C API, without optional NLP solvers.
+cc_library(
+    name = "scip",
+    srcs = glob(
+        ["src/scip/*.c"],
+        exclude = [
+            "src/scip/*_xyz.c",
+            "src/scip/nlpi_conopt.c",
+            "src/scip/nlpi_filtersqp.c",
+            "src/scip/nlpi_worhp.c",
+            "src/scip/sorttpl.c",
+        ],
+    ) + [
+        "src/blockmemshell/memory.c",
+        "src/dijkstra/dijkstra.c",
+        "src/lpi/lpi_spx.cpp",
+        "src/lpiexact/lpiexact_none.c",
+        "src/scip/certificate.cpp",
+        "src/scip/presol_milp.cpp",
+        "src/scip/rational.cpp",
+        "src/symmetry/compute_symmetry_none.cpp",
+        "src/tclique/tclique_branch.c",
+        "src/tclique/tclique_coloring.c",
+        "src/tclique/tclique_graph.c",
+        "src/tpi/tpi_none.c",
+        "src/xml/xmlparse.c",
+    ],
+    hdrs = glob([
+        "src/*/*.h",
+        "src/scip/*.hpp",
+    ]) + [
+        "src/scip/sorttpl.c",
+        ":configure",
+        ":headers",
+    ],
+    copts = [
+        "-DNDEBUG",
+        "-fvisibility=hidden",
+        "-w",
+    ],
+    includes = ["src"],
+    isystem = True,
+    linkstatic = True,
+    deps = ["@soplex_internal//:soplex"],
+)
+
+install(
+    name = "install",
+    docs = ["LICENSE"],
+)
+
+exports_files(["drake_repository_metadata.json"])

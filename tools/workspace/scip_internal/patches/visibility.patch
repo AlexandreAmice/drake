@@ -1,0 +1,13 @@
+[scip_internal] Keep the LP interface and SoPlex symbols private to Drake.
+
+Drake builds SoPlex with hidden visibility, so SCIP's override for a
+separately installed SoPlex library does not apply.
+
+--- src/lpi/lpi_spx.cpp
++++ src/lpi/lpi_spx.cpp
+@@ -91,5 +91,3 @@
+-/* compile the SoPlex header with visibility=default because the SoPlex lib has been compiled that way */
+ #ifdef __GNUC__
+-#pragma GCC visibility push(default)
+ #pragma GCC diagnostic ignored "-Wctor-dtor-privacy"
+ #endif
