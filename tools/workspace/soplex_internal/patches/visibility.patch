@@ -5,22 +5,27 @@ even with hidden visibility. Store each empty vector directly instead.
 
 --- src/soplex/spxpapilo.h
 +++ src/soplex/spxpapilo.h
-@@ -96,3 +96,3 @@
+@@ -1,3 +1,4 @@
++/* Modified by Drake to store empty vectors directly to hide their symbols. */
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                           */
+ /*                  This file is part of the class library                   */
+@@ -96,3 +97,3 @@
        assert(false);
 -      static const VectorBase<R>& emptyVector = VectorBase<R>();
 +      static const VectorBase<R> emptyVector{};
        return emptyVector;
-@@ -104,3 +104,3 @@
+@@ -104,3 +105,3 @@
        assert(false);
 -      static const VectorBase<R>& emptyVector = VectorBase<R>();
 +      static const VectorBase<R> emptyVector{};
        return emptyVector;
-@@ -112,3 +112,3 @@
+@@ -112,3 +113,3 @@
        assert(false);
 -      static const VectorBase<R>& emptyVector = VectorBase<R>();
 +      static const VectorBase<R> emptyVector{};
        return emptyVector;
-@@ -120,3 +120,3 @@
+@@ -120,3 +121,3 @@
        assert(false);
 -      static const VectorBase<R>& emptyVector = VectorBase<R>();
 +      static const VectorBase<R> emptyVector{};
