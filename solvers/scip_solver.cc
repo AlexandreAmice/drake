@@ -116,6 +116,8 @@ void AddRows(SCIP* scip, const std::vector<SCIP_VAR*>& x,
              const std::vector<int>& indices,
              const Eigen::SparseMatrix<double>& A, const Eigen::VectorXd& lb,
              const Eigen::VectorXd& ub, const std::vector<SCIP_VAR*>& z = {}) {
+  // SCIP takes one linear constraint at a time. Convert the column-major A
+  // once so that each InnerIterator visits the nonzeros of one row.
   using Rows = Eigen::SparseMatrix<double, Eigen::RowMajor>;
   const Rows rows = A;
   std::vector<SCIP_VAR*> vars;

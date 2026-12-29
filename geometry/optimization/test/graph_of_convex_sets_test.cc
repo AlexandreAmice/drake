@@ -65,21 +65,15 @@ using Vertex = GraphOfConvexSets::Vertex;
 using VertexId = GraphOfConvexSets::VertexId;
 
 using ::testing::AllOf;
+using ::testing::Contains;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
 const double kInf = std::numeric_limits<double>::infinity();
 
 namespace {
-bool MixedIntegerSolverAvailable() {
+bool MipSolverAvailable() {
   return !solvers::GetAvailableSolvers(solvers::ProgramType::kMISOCP).empty();
-}
-
-bool CommercialSolverAvailable() {
-  return (solvers::MosekSolver::is_available() &&
-          solvers::MosekSolver::is_enabled()) ||
-         (solvers::GurobiSolver::is_available() &&
-          solvers::GurobiSolver::is_enabled());
 }
 }  // namespace
 
@@ -283,11 +277,11 @@ class GraphOfConvexSetsTestFixture : public ::testing::Test {
 
     log()->info("Solved convex restriction with {}",
                 restriction_result.get_solver_id().name());
-    // Confirm that we get a convex solver (not an NLP solver).
-    if (CommercialSolverAvailable()) {
-      EXPECT_TRUE(
-          restriction_result.get_solver_id() == solvers::MosekSolver::id() ||
-          restriction_result.get_solver_id() == solvers::GurobiSolver::id());
+    // The restriction is continuous, so a convex solver such as Clp or
+    // Clarabel may take precedence over SCIP. Check for an NLP fallback.
+    if (MipSolverAvailable()) {
+      EXPECT_THAT(solvers::GetAvailableSolvers(solvers::ProgramType::kNLP),
+                  Not(Contains(restriction_result.get_solver_id())));
     }
     EXPECT_TRUE(restriction_result.is_success());
     EXPECT_NEAR(result.get_optimal_cost(),
@@ -594,7 +588,7 @@ TEST_F(TwoPoints, VerifyCostTranscriptionAssignment) {
 
   // The MIP should be successful as well.
   options.convex_relaxation = false;
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     result = g_.SolveShortestPath(*u_, *v_, options);
     EXPECT_TRUE(result.is_success());
     EXPECT_NEAR(result.get_optimal_cost(), 4 * kCostMIP, 1e-6);
@@ -631,7 +625,7 @@ TEST_F(TwoPoints, VerifyTranscriptionAssignmentBaseline) {
 
   // The MIP should be successful as well.
   options.convex_relaxation = false;
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     EXPECT_TRUE(g_.SolveShortestPath(*u_, *v_, options).is_success());
   }
 }
@@ -657,7 +651,7 @@ TEST_F(TwoPoints, VerifyTranscriptionAssignmentkMIP) {
                     {Transcription::kRelaxation, Transcription::kRestriction});
   u_->AddConstraint(u_->x()[0] == 0.0,
                     {Transcription::kRelaxation, Transcription::kRestriction});
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     options.convex_relaxation = false;
     EXPECT_TRUE(g_.SolveShortestPath(*u_, *v_, options).is_success());
   }
@@ -696,7 +690,7 @@ TEST_F(TwoPoints, VerifyTranscriptionAssignmentkRelaxation) {
   EXPECT_TRUE(g_.SolveShortestPath(*u_, *v_, options).is_success());
 
   // Ensure the mip fails.
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     options.convex_relaxation = false;
     EXPECT_FALSE(g_.SolveShortestPath(*u_, *v_, options).is_success());
   }
@@ -734,7 +728,7 @@ TEST_F(TwoPoints, VerifyTranscriptionAssignmentkRestriction) {
   EXPECT_TRUE(g_.SolveConvexRestriction({e_}, options).is_success());
 
   // Ensure the mip fails.
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     options.convex_relaxation = false;
     EXPECT_FALSE(g_.SolveShortestPath(*u_, *v_, options).is_success());
   }
@@ -842,7 +836,7 @@ class ThreePoints : public GraphOfConvexSetsTestFixture {
 // Confirms that we get a helpful error message when we try to solve a problem
 // and no MIP solver is available.
 TEST_F(ThreePoints, NoMixedIntegerSolverAvailable) {
-  if (MixedIntegerSolverAvailable()) {
+  if (MipSolverAvailable()) {
     return;
   }
 
@@ -935,7 +929,7 @@ TEST_F(ThreePoints, ConvexRelaxation) {
   EXPECT_NEAR(result.GetSolution(e_on_->phi()), 1.0, 1e-6);
   EXPECT_NEAR(result.GetSolution(e_off_->phi()), 0.0, 1e-6);
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -2322,7 +2316,7 @@ GTEST_TEST(ShortestPathTest, InfeasibleProblem) {
   EXPECT_EQ(result.get_solution_result(),
             SolutionResult::kInfeasibleConstraints);
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -2683,7 +2677,7 @@ GTEST_TEST(ShortestPathTest, RoundedSolution) {
                   rounded_result.GetSolution(edges[ii]->phi()) == 1);
     }
 
-    if (!MixedIntegerSolverAvailable()) {
+    if (!MipSolverAvailable()) {
       return;
     }
 
@@ -3068,7 +3062,7 @@ GTEST_TEST(ShortestPathTest, NoPath) {
   DRAKE_EXPECT_THROWS_MESSAGE(spp.GetSolutionPath(*source, *target, result),
                               ".*is_success.*");
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -3104,7 +3098,7 @@ GTEST_TEST(ShortestPathTest, NoPathDetachedSource) {
   EXPECT_EQ(result.get_solution_result(),
             SolutionResult::kInfeasibleConstraints);
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -3140,7 +3134,7 @@ GTEST_TEST(ShortestPathTest, NoPathDetachedTarget) {
   EXPECT_EQ(result.get_solution_result(),
             SolutionResult::kInfeasibleConstraints);
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -3219,7 +3213,7 @@ GTEST_TEST(ShortestPathTest, TobiasToyExample) {
     e->AddCost((e->xu() - e->xv()).squaredNorm());
   }
 
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
@@ -3364,7 +3358,7 @@ GTEST_TEST(ShortestPathTest, Figure9) {
   //
   // CSDP crashes when fed an infeasible problem so don't test behaviour under
   // CSDP when problem is not integer feasible.
-  if (!MixedIntegerSolverAvailable()) {
+  if (!MipSolverAvailable()) {
     return;
   }
 
