@@ -21,6 +21,7 @@
 #include "drake/solvers/mosek_solver.h"
 #include "drake/solvers/nlopt_solver.h"
 #include "drake/solvers/osqp_solver.h"
+#include "drake/solvers/scip_solver.h"
 #include "drake/solvers/scs_solver.h"
 #include "drake/solvers/snopt_solver.h"
 
@@ -73,7 +74,7 @@ class StaticSolverInterface {
 };
 
 // The list of all solvers compiled in Drake.
-constexpr std::array<StaticSolverInterface, 14> kKnownSolvers{
+constexpr std::array<StaticSolverInterface, 15> kKnownSolvers{
     StaticSolverInterface::Make<ClarabelSolver>(),
     StaticSolverInterface::Make<ClpSolver>(),
     StaticSolverInterface::Make<CsdpSolver>(),
@@ -86,6 +87,7 @@ constexpr std::array<StaticSolverInterface, 14> kKnownSolvers{
     StaticSolverInterface::Make<MosekSolver>(),
     StaticSolverInterface::Make<NloptSolver>(),
     StaticSolverInterface::Make<OsqpSolver>(),
+    StaticSolverInterface::Make<ScipSolver>(),
     StaticSolverInterface::Make<ScsSolver>(),
     StaticSolverInterface::Make<SnoptSolver>()};
 
@@ -172,7 +174,9 @@ void GetAvailableSolversHelper(
           // Dispreferred (cannot handle free variables).
           CsdpSolver,
           // Dispreferred (ADMM, low accuracy).
-          ScsSolver>(result);
+          ScsSolver,
+          // Prefer dedicated continuous solvers over SCIP.
+          ScipSolver>(result);
       return;
     }
     case ProgramType::kQP: {
@@ -209,7 +213,9 @@ void GetAvailableSolversHelper(
           ScsSolver,
           // Dispreferred. CLP solves QPs with its barrier method, but is not
           // tuned for the QPs Drake typically forms.
-          ClpSolver>(result);
+          ClpSolver,
+          // Prefer dedicated continuous solvers over SCIP.
+          ScipSolver>(result);
       return;
     }
     case ProgramType::kSOCP: {
@@ -229,7 +235,9 @@ void GetAvailableSolversHelper(
           // gradient-based solvers ignore the convexity of the problem, and
           // also these solvers require smooth gradient, while the second-order
           // cone constraint is not differentiable at the tip of the cone.
-          SnoptSolver, IpoptSolver, NloptSolver>(result);
+          SnoptSolver, IpoptSolver, NloptSolver,
+          // Prefer dedicated continuous solvers over SCIP.
+          ScipSolver>(result);
       return;
     }
     case ProgramType::kSDP: {
@@ -274,7 +282,7 @@ void GetAvailableSolversHelper(
       // According to http://plato.asu.edu/ftp/misocp.html, Gurobi is a lot
       // faster than Mosek for MISOCP. The benchmark doesn't compare Mosek
       // against Gurobi for MILP and MIQP.
-      AddSolversIfAvailable<GurobiSolver, MosekSolver>(result);
+      AddSolversIfAvailable<GurobiSolver, MosekSolver, ScipSolver>(result);
       return;
     }
     case ProgramType::kMISDP: {
@@ -290,11 +298,20 @@ void GetAvailableSolversHelper(
           ClarabelSolver,
           // Dispreferred solver (ADMM, low accuracy).
           ScsSolver>(result);
+      if (!conservative) {
+        // SCIP supports second-order cones but not semidefinite or
+        // exponential cones.
+        AddSolverIfAvailable<ScipSolver>(result);
+      }
       return;
     }
     case ProgramType::kNLP: {
       // I find SNOPT often faster than IPOPT. NLOPT is less reliable.
       AddSolversIfAvailable<SnoptSolver, IpoptSolver, NloptSolver>(result);
+      if (!conservative) {
+        // GetProgramType classifies convex quadratic constraints as NLP.
+        AddSolverIfAvailable<ScipSolver>(result);
+      }
       return;
     }
     case ProgramType::kLCP: {
@@ -319,7 +336,7 @@ void GetAvailableSolversHelper(
                               MosekSolver, GurobiSolver, ClarabelSolver,
                               OsqpSolver, DaqpSolver, ClpSolver, MobyLcpSolver,
                               SnoptSolver, IpoptSolver, NloptSolver, CsdpSolver,
-                              ScsSolver>(result);
+                              ScsSolver, ScipSolver>(result);
       }
       return;
     }

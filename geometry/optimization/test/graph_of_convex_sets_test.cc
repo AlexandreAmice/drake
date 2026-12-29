@@ -72,6 +72,10 @@ const double kInf = std::numeric_limits<double>::infinity();
 
 namespace {
 bool MixedIntegerSolverAvailable() {
+  return !solvers::GetAvailableSolvers(solvers::ProgramType::kMISOCP).empty();
+}
+
+bool CommercialSolverAvailable() {
   return (solvers::MosekSolver::is_available() &&
           solvers::MosekSolver::is_enabled()) ||
          (solvers::GurobiSolver::is_available() &&
@@ -280,7 +284,7 @@ class GraphOfConvexSetsTestFixture : public ::testing::Test {
     log()->info("Solved convex restriction with {}",
                 restriction_result.get_solver_id().name());
     // Confirm that we get a convex solver (not an NLP solver).
-    if (MixedIntegerSolverAvailable()) {
+    if (CommercialSolverAvailable()) {
       EXPECT_TRUE(
           restriction_result.get_solver_id() == solvers::MosekSolver::id() ||
           restriction_result.get_solver_id() == solvers::GurobiSolver::id());
