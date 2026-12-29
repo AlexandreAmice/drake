@@ -72,9 +72,18 @@ cc_library(
         "src/tpi/tpi_none.c",
         "src/xml/xmlparse.c",
     ],
+    # Keep optional bundled libraries out of Drake's dependency graph.
     hdrs = glob([
-        "src/*/*.h",
+        "src/blockmemshell/*.h",
+        "src/dijkstra/*.h",
+        "src/lpi/*.h",
+        "src/lpiexact/*.h",
+        "src/scip/*.h",
         "src/scip/*.hpp",
+        "src/symmetry/*.h",
+        "src/tclique/*.h",
+        "src/tpi/*.h",
+        "src/xml/*.h",
     ]) + [
         "src/scip/sorttpl.c",
         ":configure",
@@ -93,7 +102,10 @@ cc_library(
 
 install(
     name = "install",
-    docs = ["LICENSE"],
+    docs = [
+        "LICENSE",
+        "src/tclique/LICENSE",
+    ],
 )
 
 exports_files(["drake_repository_metadata.json"])
