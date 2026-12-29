@@ -4,6 +4,7 @@ from pydrake.solvers import (
     MathematicalProgram,
     ScipSolver,
     ScipSolverDetails,
+    Solve,
     SolverOptions,
 )
 
@@ -33,6 +34,16 @@ class TestScipSolver(unittest.TestCase):
         self.assertAlmostEqual(
             details.objective_bound, result.get_optimal_cost(), places=5
         )
+
+    def test_misdp(self):
+        prog = MathematicalProgram()
+        b = prog.NewBinaryVariables(1)[0]
+        prog.AddLinearMatrixInequalityConstraint(X=[[1, 2 * b], [2 * b, 1]])
+        prog.AddLinearCost(-b)
+        result = Solve(prog)
+        self.assertTrue(result.is_success())
+        self.assertEqual(result.get_solver_id(), ScipSolver.id())
+        self.assertAlmostEqual(result.GetSolution(b), 0.0)
 
     def unavailable(self):
         self.assertFalse(ScipSolver().available())

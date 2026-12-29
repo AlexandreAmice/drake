@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -9,6 +10,8 @@
 #include <fmt/format.h>
 #include <scip/scip.h>
 #include <scip/scipdefplugins.h>
+#include <scipsdp/cons_sdp.h>
+#include <scipsdp/scipsdpdefplugins.h>
 
 #include "drake/common/scope_exit.h"
 #include "drake/common/text_logging.h"
@@ -203,6 +206,91 @@ void AddCone(SCIP* scip, const std::vector<SCIP_VAR*>& x,
   }
 }
 
+// SCIP-SDP represents sum_i x_i A_i - A_0 ⪰ 0 using the nonzero
+// lower-triangular entries of each symmetric matrix.
+struct SdpMatrix {
+  std::vector<int> rows;
+  std::vector<int> cols;
+  std::vector<double> values;
+
+  void Add(int row, int col, double value) {
+    if (value != 0) {
+      rows.push_back(row);
+      cols.push_back(col);
+      values.push_back(value);
+    }
+  }
+};
+
+struct SdpBlock {
+  // Keyed by Drake decision variable index, even for repeated variables.
+  std::map<int, SdpMatrix> coefficients;
+  SdpMatrix constant;
+
+  void AddTo(SCIP* scip, const std::vector<SCIP_VAR*>& x, int size) {
+    std::vector<SCIP_VAR*> vars;
+    std::vector<int> counts;
+    std::vector<int*> rows, cols;
+    std::vector<double*> values;
+    int total = 0;
+    for (auto& [index, matrix] : coefficients) {
+      vars.push_back(x[index]);
+      counts.push_back(matrix.values.size());
+      total += counts.back();
+      rows.push_back(matrix.rows.data());
+      cols.push_back(matrix.cols.data());
+      values.push_back(matrix.values.data());
+    }
+    SCIP_CONS* cons{};
+    Check(SCIPcreateConsSdp(scip, &cons, "", vars.size(), total, size,
+                            counts.data(), cols.data(), rows.data(),
+                            values.data(), vars.data(), constant.values.size(),
+                            constant.cols.data(), constant.rows.data(),
+                            constant.values.data(), false));
+    AddConstraint(scip, cons);
+  }
+};
+
+void AddSemidefiniteConstraints(SCIP* scip, const MathematicalProgram& prog,
+                                const std::vector<SCIP_VAR*>& x) {
+  for (const auto& binding : prog.positive_semidefinite_constraints()) {
+    const int n = binding.evaluator()->matrix_rows();
+    const auto indices = prog.FindDecisionVariableIndices(binding.variables());
+    SdpBlock block;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j <= i; ++j) {
+        block.coefficients[indices[i + n * j]].Add(i, j, 1);
+      }
+    }
+    block.AddTo(scip, x, n);
+  }
+  for (const auto& binding : prog.linear_matrix_inequality_constraints()) {
+    const int n = binding.evaluator()->matrix_rows();
+    const auto& F = binding.evaluator()->F();
+    const auto indices = prog.FindDecisionVariableIndices(binding.variables());
+    SdpBlock block;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j <= i; ++j) {
+        // Drake uses F₀ + ∑ xₖ Fₖ ⪰ 0. Combine repeated variables before
+        // handing the entry to SCIP-SDP, which requires unique coordinates.
+        block.constant.Add(i, j, -F[0](i, j));
+        std::map<int, double> entry;
+        for (int k = 0; k < binding.variables().size(); ++k) {
+          if (F[k + 1](i, j) != 0) {
+            entry[indices[k]] += F[k + 1](i, j);
+          }
+        }
+        for (const auto& [index, value] : entry) {
+          if (value != 0) {
+            block.coefficients[index].Add(i, j, value);
+          }
+        }
+      }
+    }
+    block.AddTo(scip, x, n);
+  }
+}
+
 void AddConstraints(SCIP* scip, const MathematicalProgram& prog,
                     const std::vector<SCIP_VAR*>& x) {
   for (const auto& binding : prog.GetAllLinearConstraints()) {
@@ -312,7 +400,19 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
   ScopeExit cleanup([&] {
     SCIPfree(&scip);
   });
-  Check(SCIPincludeDefaultPlugins(scip));
+  const bool use_sdp = !prog.positive_semidefinite_constraints().empty() ||
+                       !prog.linear_matrix_inequality_constraints().empty();
+  if (use_sdp) {
+    // SCIP-SDP includes SCIP's default plugins. Use LP outer approximation
+    // because Drake builds the plugin without a separate SDP solver.
+    SCIPsetMessagehdlrQuiet(scip, true);
+    Check(SCIPSDPincludeDefaultPlugins(scip));
+    Check(SCIPsetIntParam(scip, "misc/solvesdps", 0));
+    Check(SCIPfixParam(scip, "misc/solvesdps"));
+    Check(SCIPfixParam(scip, "relaxing/SDP/freq"));
+  } else {
+    Check(SCIPincludeDefaultPlugins(scip));
+  }
   SetOptions(scip, options);
   Check(SCIPcreateProbBasic(scip, "Drake"));
   auto& details = result->SetSolverDetailsType<ScipSolverDetails>();
@@ -357,6 +457,7 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
     terms.AddConstraintTo(scip, -SCIPinfinity(scip), 0, {t}, {-1});
   }
   AddConstraints(scip, prog, x);
+  AddSemidefiniteConstraints(scip, prog, x);
   AddInitialGuess(scip, x, initial_guess);
   Check(SCIPsolve(scip));
 
