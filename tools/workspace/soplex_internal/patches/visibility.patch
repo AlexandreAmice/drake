@@ -1,0 +1,27 @@
+[soplex_internal] Avoid exporting temporary objects from libdrake.
+
+Clang emits externally visible symbols for the lifetime-extended temporaries
+even with hidden visibility. Store each empty vector directly instead.
+
+--- src/soplex/spxpapilo.h
++++ src/soplex/spxpapilo.h
+@@ -96,3 +96,3 @@
+       assert(false);
+-      static const VectorBase<R>& emptyVector = VectorBase<R>();
++      static const VectorBase<R> emptyVector{};
+       return emptyVector;
+@@ -104,3 +104,3 @@
+       assert(false);
+-      static const VectorBase<R>& emptyVector = VectorBase<R>();
++      static const VectorBase<R> emptyVector{};
+       return emptyVector;
+@@ -112,3 +112,3 @@
+       assert(false);
+-      static const VectorBase<R>& emptyVector = VectorBase<R>();
++      static const VectorBase<R> emptyVector{};
+       return emptyVector;
+@@ -120,3 +120,3 @@
+       assert(false);
+-      static const VectorBase<R>& emptyVector = VectorBase<R>();
++      static const VectorBase<R> emptyVector{};
+       return emptyVector;
