@@ -59,7 +59,10 @@ class TestScipSolver(unittest.TestCase):
     def test_misdp(self):
         prog = MathematicalProgram()
         b = prog.NewBinaryVariables(1)[0]
-        prog.AddLinearMatrixInequalityConstraint(X=[[1, 2 * b], [2 * b, 1]])
+        # A 2x2 block could be reformulated as a rotated cone for MOSEK.
+        prog.AddLinearMatrixInequalityConstraint(
+            X=[[1, b, b], [b, 1, 0], [b, 0, 1]]
+        )
         prog.AddLinearCost(-b)
         result = Solve(prog)
         self.assertTrue(result.is_success())

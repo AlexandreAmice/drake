@@ -52,8 +52,9 @@ problem before Clarabel is called.
 
 Use SCIP parameter names in SolverOptions, e.g., `limits/time` (double,
 seconds) or `limits/nodes` (int). Pass Boolean values as 0 or 1 and character
-values as single-character strings. A time or node limit returns
-SolutionResult::kIterationLimit and the best feasible solution, if any.
+values as single-character strings. Reaching a time, node, primal, or dual
+limit returns SolutionResult::kIterationLimit and the best feasible solution,
+if any.
 Reaching a requested gap tolerance counts as SolutionResult::kSolutionFound.
 */
 class ScipSolver final : public SolverBase {
