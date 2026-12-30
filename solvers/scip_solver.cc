@@ -11,6 +11,7 @@
 #include <scip/scip.h>
 #include <scip/scipdefplugins.h>
 
+#include "drake/common/drake_copyable.h"
 #include "drake/common/scope_exit.h"
 #include "drake/common/text_logging.h"
 #include "drake/solvers/aggregate_costs_constraints.h"
@@ -145,30 +146,40 @@ void AddRows(SCIP* scip, const std::vector<SCIP_VAR*>& x,
   }
 }
 
-// SCIP's quadratic API takes parallel arrays of monomials a * u * v.
-struct QuadraticTerms {
-  std::vector<SCIP_VAR*> first;
-  std::vector<SCIP_VAR*> second;
-  std::vector<double> coefficients;
+// Keep the parallel arrays required by SCIP's quadratic API in sync.
+class QuadraticTerms {
+ public:
+  DRAKE_NO_COPY_NO_MOVE_NO_ASSIGN(QuadraticTerms);
+  QuadraticTerms() = default;
 
-  void Add(SCIP_VAR* u, SCIP_VAR* v, double a) {
-    if (a != 0) {
-      first.push_back(u);
-      second.push_back(v);
-      coefficients.push_back(a);
-    }
+  void AddLinear(SCIP_VAR* var, double coefficient) {
+    if (coefficient == 0) return;
+    linear_.push_back(var);
+    weights_.push_back(coefficient);
   }
 
-  void AddConstraintTo(SCIP* scip, double lb, double ub,
-                       std::vector<SCIP_VAR*> linear = {},
-                       std::vector<double> weights = {}) {
+  void AddQuadratic(SCIP_VAR* u, SCIP_VAR* v, double coefficient) {
+    if (coefficient == 0) return;
+    first_.push_back(u);
+    second_.push_back(v);
+    coefficients_.push_back(coefficient);
+  }
+
+  void AddConstraintTo(SCIP* scip, double lb, double ub) {
     SCIP_CONS* cons{};
     Check(SCIPcreateConsBasicQuadraticNonlinear(
-        scip, &cons, "", linear.size(), linear.data(), weights.data(),
-        first.size(), first.data(), second.data(), coefficients.data(),
+        scip, &cons, "", linear_.size(), linear_.data(), weights_.data(),
+        first_.size(), first_.data(), second_.data(), coefficients_.data(),
         ToScipBound(scip, lb), ToScipBound(scip, ub)));
     AddConstraint(scip, cons);
   }
+
+ private:
+  std::vector<SCIP_VAR*> linear_;
+  std::vector<double> weights_;
+  std::vector<SCIP_VAR*> first_;
+  std::vector<SCIP_VAR*> second_;
+  std::vector<double> coefficients_;
 };
 
 enum class Cone { kLorentz, kRotated, kNormCost };
@@ -195,9 +206,9 @@ void AddCone(SCIP* scip, const std::vector<SCIP_VAR*>& x,
   if (cone == Cone::kRotated) {
     // Drake uses z₀ z₁ >= ||z_tail||², with no factor of two.
     QuadraticTerms terms;
-    terms.Add(z[0], z[1], -1);
+    terms.AddQuadratic(z[0], z[1], -1);
     for (int i = head; i < A.rows(); ++i) {
-      terms.Add(z[i], z[i], 1);
+      terms.AddQuadratic(z[i], z[i], 1);
     }
     terms.AddConstraintTo(scip, -inf, 0);
   } else {
@@ -223,20 +234,14 @@ void AddConstraints(SCIP* scip, const MathematicalProgram& prog,
     const auto& c = *binding.evaluator();
     const auto indices = prog.FindDecisionVariableIndices(binding.variables());
     QuadraticTerms terms;
-    std::vector<SCIP_VAR*> linear;
-    std::vector<double> weights;
     for (int i = 0; i < c.Q().rows(); ++i) {
       SCIP_VAR* v = x[indices[i]];
-      if (c.b()[i] != 0) {
-        linear.push_back(v);
-        weights.push_back(c.b()[i]);
-      }
+      terms.AddLinear(v, c.b()[i]);
       for (int j = 0; j <= i; ++j) {
-        terms.Add(v, x[indices[j]], (i == j ? 0.5 : 1) * c.Q()(i, j));
+        terms.AddQuadratic(v, x[indices[j]], (i == j ? 0.5 : 1) * c.Q()(i, j));
       }
     }
-    terms.AddConstraintTo(scip, c.lower_bound()[0], c.upper_bound()[0], linear,
-                          weights);
+    terms.AddConstraintTo(scip, c.lower_bound()[0], c.upper_bound()[0]);
   }
   for (const auto& binding : prog.lorentz_cone_constraints()) {
     const auto& c = *binding.evaluator();
@@ -361,11 +366,13 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
   if (!Q.empty()) {
     QuadraticTerms terms;
     for (const auto& entry : Q) {
-      terms.Add(x[entry.row()], x[entry.col()],
-                (entry.row() == entry.col() ? 0.5 : 1) * entry.value());
+      terms.AddQuadratic(
+          x[entry.row()], x[entry.col()],
+          (entry.row() == entry.col() ? 0.5 : 1) * entry.value());
     }
     SCIP_VAR* t = AddVariable(scip, 0, SCIPinfinity(scip), 1);
-    terms.AddConstraintTo(scip, -SCIPinfinity(scip), 0, {t}, {-1});
+    terms.AddLinear(t, -1);
+    terms.AddConstraintTo(scip, -SCIPinfinity(scip), 0);
   }
   AddConstraints(scip, prog, x);
   AddInitialGuess(scip, x, initial_guess);
