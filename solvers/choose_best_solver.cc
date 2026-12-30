@@ -151,6 +151,7 @@ void GetAvailableSolversHelper(
     ProgramType prog_type, bool conservative,
     absl::InlinedVector<SolverId, kNumberOfSolvers>* result) {
   result->clear();
+  // Prefer SCIP over generic nonlinear solvers when it supports the model.
   switch (prog_type) {
     case ProgramType::kLP: {
       if (!conservative) {
@@ -167,16 +168,14 @@ void GetAvailableSolversHelper(
           // Clp is slower than Gurobi and Mosek (with the barrier method).
           // Clarabel is also a very good open-source solver. I found that
           // Clarabel is slightly less accurate than Clp.
-          GurobiSolver, MosekSolver, ClpSolver, ClarabelSolver,
+          GurobiSolver, MosekSolver, ClpSolver, ClarabelSolver, ScipSolver,
           // Dispreferred (generic nonlinear solvers).
           // I generally find SNOPT faster than IPOPT. Nlopt is less reliable.
           SnoptSolver, IpoptSolver, NloptSolver,
           // Dispreferred (cannot handle free variables).
           CsdpSolver,
           // Dispreferred (ADMM, low accuracy).
-          ScsSolver,
-          // Prefer dedicated continuous solvers over SCIP.
-          ScipSolver>(result);
+          ScsSolver>(result);
       return;
     }
     case ProgramType::kQP: {
@@ -205,7 +204,7 @@ void GetAvailableSolversHelper(
           // QPs, but it does not exploit sparsity. It is listed after the
           // sparse solvers so that it is not chosen automatically for large
           // problems.
-          DaqpSolver,
+          DaqpSolver, ScipSolver,
           // Dispreferred (generic nonlinear solvers). I find SNOPT often
           // faster than IPOPT. NLOPT is less reliable.
           SnoptSolver, IpoptSolver, NloptSolver,
@@ -213,9 +212,7 @@ void GetAvailableSolversHelper(
           ScsSolver,
           // Dispreferred. CLP solves QPs with its barrier method, but is not
           // tuned for the QPs Drake typically forms.
-          ClpSolver,
-          // Prefer dedicated continuous solvers over SCIP.
-          ScipSolver>(result);
+          ClpSolver>(result);
       return;
     }
     case ProgramType::kSOCP: {
@@ -230,14 +227,14 @@ void GetAvailableSolversHelper(
           CsdpSolver,
           // Dispreferred (ADMM, low accuracy).
           ScsSolver,
+          // SCIP uses LP outer approximation for second-order cones.
+          ScipSolver,
           // Dispreferred (generic nonlinear solvers).
           // I strongly suggest NOT to use these solvers for SOCP. These
           // gradient-based solvers ignore the convexity of the problem, and
           // also these solvers require smooth gradient, while the second-order
           // cone constraint is not differentiable at the tip of the cone.
-          SnoptSolver, IpoptSolver, NloptSolver,
-          // Prefer dedicated continuous solvers over SCIP.
-          ScipSolver>(result);
+          SnoptSolver, IpoptSolver, NloptSolver>(result);
       return;
     }
     case ProgramType::kSDP: {
@@ -306,12 +303,12 @@ void GetAvailableSolversHelper(
       return;
     }
     case ProgramType::kNLP: {
-      // I find SNOPT often faster than IPOPT. NLOPT is less reliable.
-      AddSolversIfAvailable<SnoptSolver, IpoptSolver, NloptSolver>(result);
       if (!conservative) {
         // GetProgramType classifies convex quadratic constraints as NLP.
         AddSolverIfAvailable<ScipSolver>(result);
       }
+      // I find SNOPT often faster than IPOPT. NLOPT is less reliable.
+      AddSolversIfAvailable<SnoptSolver, IpoptSolver, NloptSolver>(result);
       return;
     }
     case ProgramType::kLCP: {
@@ -335,8 +332,8 @@ void GetAvailableSolversHelper(
         AddSolversIfAvailable<LinearSystemSolver, EqualityConstrainedQPSolver,
                               MosekSolver, GurobiSolver, ClarabelSolver,
                               OsqpSolver, DaqpSolver, ClpSolver, MobyLcpSolver,
-                              SnoptSolver, IpoptSolver, NloptSolver, CsdpSolver,
-                              ScsSolver, ScipSolver>(result);
+                              ScipSolver, SnoptSolver, IpoptSolver, NloptSolver,
+                              CsdpSolver, ScsSolver>(result);
       }
       return;
     }
