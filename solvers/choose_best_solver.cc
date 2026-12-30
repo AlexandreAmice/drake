@@ -285,6 +285,11 @@ void GetAvailableSolversHelper(
       return;
     }
     case ProgramType::kMISDP: {
+      if (!conservative) {
+        // Drake can reformulate small matrix blocks for MOSEK as linear or
+        // rotated Lorentz cone constraints.
+        AddSolverIfAvailable<MosekSolver>(result);
+      }
       AddSolverIfAvailable<ScipSolver>(result);
       return;
     }
