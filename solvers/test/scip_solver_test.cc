@@ -158,12 +158,14 @@ GTEST_TEST(ScipSolverTest, InfeasibleAndUnbounded) {
   const auto unbounded = solver.Solve(prog);
   EXPECT_EQ(unbounded.get_solution_result(), SolutionResult::kUnbounded);
   EXPECT_EQ(unbounded.get_optimal_cost(), MathematicalProgram::kUnboundedCost);
+  EXPECT_EQ(unbounded.get_solver_details<ScipSolver>().objective_bound, -kInf);
   prog.AddLorentzConeConstraint(Vector2<Expression>(-1, x));
   const auto infeasible = solver.Solve(prog);
   EXPECT_EQ(infeasible.get_solution_result(),
             SolutionResult::kInfeasibleConstraints);
   EXPECT_EQ(infeasible.get_optimal_cost(),
             MathematicalProgram::kGlobalInfeasibleCost);
+  EXPECT_EQ(infeasible.get_solver_details<ScipSolver>().objective_bound, kInf);
   const auto b = prog.NewBinaryVariables<1>()[0];
   prog.AddBoundingBoxConstraint(0.25, 0.75, b);
   EXPECT_EQ(solver.Solve(prog).get_solution_result(),
@@ -191,6 +193,35 @@ GTEST_TEST(ScipSolverTest, OptionsAndInitialGuess) {
   options.SetOption(solver.id(), "unknown/parameter", 1);
   DRAKE_EXPECT_THROWS_MESSAGE(solver.Solve(prog, {}, options),
                               "Unknown SCIP parameter: unknown/parameter");
+}
+
+GTEST_TEST(ScipSolverTest, EarlyTermination) {
+  MathematicalProgram prog;
+  const auto b = prog.NewBinaryVariables<2>();
+  prog.AddLinearConstraint(b[0] + b[1] >= 0.5);
+  prog.AddLinearCost(b[0] + 2 * b[1]);
+  const ScipSolver solver;
+  SolverOptions options;
+  options.SetOption(solver.id(), "limits/time", 0.0);
+  const auto stopped = solver.Solve(prog, {}, options);
+  EXPECT_EQ(stopped.get_solution_result(), SolutionResult::kIterationLimit);
+  EXPECT_EQ(stopped.get_solver_details<ScipSolver>().objective_bound, -kInf);
+
+  // The initial incumbent meets the primal limit. The variable bounds
+  // establish the dual limit before SCIP has to prove optimality.
+  const auto check_limit = [&](const char* parameter, double threshold,
+                               const char* expected_status) {
+    SolverOptions limits;
+    limits.SetOption(solver.id(), "presolving/maxrounds", 0);
+    limits.SetOption(solver.id(), parameter, threshold);
+    const auto result = solver.Solve(prog, Eigen::Vector2d::Ones(), limits);
+    EXPECT_EQ(result.get_solution_result(), SolutionResult::kIterationLimit);
+    EXPECT_EQ(result.get_solver_details<ScipSolver>().status, expected_status);
+    EXPECT_TRUE(
+        prog.CheckSatisfied(prog.GetAllConstraints(), result.get_x_val()));
+  };
+  check_limit("limits/primal", 3.0, "primal limit reached");
+  check_limit("limits/dual", 0.0, "dual limit reached");
 }
 
 GTEST_TEST(ScipSolverTest, InvalidParameterTypes) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -13,6 +14,7 @@
 #include <scipsdp/cons_sdp.h>
 #include <scipsdp/scipsdpdefplugins.h>
 
+#include "drake/common/drake_copyable.h"
 #include "drake/common/scope_exit.h"
 #include "drake/common/text_logging.h"
 #include "drake/solvers/aggregate_costs_constraints.h"
@@ -107,8 +109,14 @@ void AddConstraint(SCIP* scip, SCIP_CONS* cons) {
   Check(SCIPaddCons(scip, cons));
 }
 
-double BoundValue(SCIP* scip, double value) {
+double ToScipBound(SCIP* scip, double value) {
   return std::isinf(value) ? std::copysign(SCIPinfinity(scip), value) : value;
+}
+
+double FromScipBound(SCIP* scip, double value) {
+  return SCIPisInfinity(scip, std::abs(value))
+             ? std::copysign(std::numeric_limits<double>::infinity(), value)
+             : value;
 }
 
 // Add lb <= A*x <= ub, or lb <= A*x - z <= ub when z is supplied.
@@ -135,36 +143,46 @@ void AddRows(SCIP* scip, const std::vector<SCIP_VAR*>& x,
     }
     SCIP_CONS* cons{};
     Check(SCIPcreateConsBasicLinear(scip, &cons, "", vars.size(), vars.data(),
-                                    coeffs.data(), BoundValue(scip, lb[i]),
-                                    BoundValue(scip, ub[i])));
+                                    coeffs.data(), ToScipBound(scip, lb[i]),
+                                    ToScipBound(scip, ub[i])));
     AddConstraint(scip, cons);
   }
 }
 
-// SCIP's quadratic API takes parallel arrays of monomials a * u * v.
-struct QuadraticTerms {
-  std::vector<SCIP_VAR*> first;
-  std::vector<SCIP_VAR*> second;
-  std::vector<double> coefficients;
+// Keep the parallel arrays required by SCIP's quadratic API in sync.
+class QuadraticTerms {
+ public:
+  DRAKE_NO_COPY_NO_MOVE_NO_ASSIGN(QuadraticTerms);
+  QuadraticTerms() = default;
 
-  void Add(SCIP_VAR* u, SCIP_VAR* v, double a) {
-    if (a != 0) {
-      first.push_back(u);
-      second.push_back(v);
-      coefficients.push_back(a);
-    }
+  void AddLinear(SCIP_VAR* var, double coefficient) {
+    if (coefficient == 0) return;
+    linear_.push_back(var);
+    weights_.push_back(coefficient);
   }
 
-  void AddConstraintTo(SCIP* scip, double lb, double ub,
-                       std::vector<SCIP_VAR*> linear = {},
-                       std::vector<double> weights = {}) {
+  void AddQuadratic(SCIP_VAR* u, SCIP_VAR* v, double coefficient) {
+    if (coefficient == 0) return;
+    first_.push_back(u);
+    second_.push_back(v);
+    coefficients_.push_back(coefficient);
+  }
+
+  void AddConstraintTo(SCIP* scip, double lb, double ub) {
     SCIP_CONS* cons{};
     Check(SCIPcreateConsBasicQuadraticNonlinear(
-        scip, &cons, "", linear.size(), linear.data(), weights.data(),
-        first.size(), first.data(), second.data(), coefficients.data(),
-        BoundValue(scip, lb), BoundValue(scip, ub)));
+        scip, &cons, "", linear_.size(), linear_.data(), weights_.data(),
+        first_.size(), first_.data(), second_.data(), coefficients_.data(),
+        ToScipBound(scip, lb), ToScipBound(scip, ub)));
     AddConstraint(scip, cons);
   }
+
+ private:
+  std::vector<SCIP_VAR*> linear_;
+  std::vector<double> weights_;
+  std::vector<SCIP_VAR*> first_;
+  std::vector<SCIP_VAR*> second_;
+  std::vector<double> coefficients_;
 };
 
 enum class Cone { kLorentz, kRotated, kNormCost };
@@ -191,9 +209,9 @@ void AddCone(SCIP* scip, const std::vector<SCIP_VAR*>& x,
   if (cone == Cone::kRotated) {
     // Drake uses z₀ z₁ >= ||z_tail||², with no factor of two.
     QuadraticTerms terms;
-    terms.Add(z[0], z[1], -1);
+    terms.AddQuadratic(z[0], z[1], -1);
     for (int i = head; i < A.rows(); ++i) {
-      terms.Add(z[i], z[i], 1);
+      terms.AddQuadratic(z[i], z[i], 1);
     }
     terms.AddConstraintTo(scip, -inf, 0);
   } else {
@@ -304,20 +322,14 @@ void AddConstraints(SCIP* scip, const MathematicalProgram& prog,
     const auto& c = *binding.evaluator();
     const auto indices = prog.FindDecisionVariableIndices(binding.variables());
     QuadraticTerms terms;
-    std::vector<SCIP_VAR*> linear;
-    std::vector<double> weights;
     for (int i = 0; i < c.Q().rows(); ++i) {
       SCIP_VAR* v = x[indices[i]];
-      if (c.b()[i] != 0) {
-        linear.push_back(v);
-        weights.push_back(c.b()[i]);
-      }
+      terms.AddLinear(v, c.b()[i]);
       for (int j = 0; j <= i; ++j) {
-        terms.Add(v, x[indices[j]], (i == j ? 0.5 : 1) * c.Q()(i, j));
+        terms.AddQuadratic(v, x[indices[j]], (i == j ? 0.5 : 1) * c.Q()(i, j));
       }
     }
-    terms.AddConstraintTo(scip, c.lower_bound()[0], c.upper_bound()[0], linear,
-                          weights);
+    terms.AddConstraintTo(scip, c.lower_bound()[0], c.upper_bound()[0]);
   }
   for (const auto& binding : prog.lorentz_cone_constraints()) {
     const auto& c = *binding.evaluator();
@@ -374,6 +386,8 @@ SolutionResult ConvertStatus(SCIP_STATUS status) {
     case SCIP_STATUS_TOTALNODELIMIT:
     case SCIP_STATUS_STALLNODELIMIT:
     case SCIP_STATUS_TIMELIMIT:
+    case SCIP_STATUS_PRIMALLIMIT:
+    case SCIP_STATUS_DUALLIMIT:
     case SCIP_STATUS_SOLLIMIT:
     case SCIP_STATUS_BESTSOLLIMIT:
     case SCIP_STATUS_RESTARTLIMIT:
@@ -444,7 +458,7 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
       return;
     }
     x.push_back(AddVariable(
-        scip, BoundValue(scip, lb[i]), BoundValue(scip, ub[i]), cost[i],
+        scip, ToScipBound(scip, lb[i]), ToScipBound(scip, ub[i]), cost[i],
         binary ? SCIP_VARTYPE_BINARY : SCIP_VARTYPE_CONTINUOUS));
   }
 
@@ -452,11 +466,13 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
   if (!Q.empty()) {
     QuadraticTerms terms;
     for (const auto& entry : Q) {
-      terms.Add(x[entry.row()], x[entry.col()],
-                (entry.row() == entry.col() ? 0.5 : 1) * entry.value());
+      terms.AddQuadratic(
+          x[entry.row()], x[entry.col()],
+          (entry.row() == entry.col() ? 0.5 : 1) * entry.value());
     }
     SCIP_VAR* t = AddVariable(scip, 0, SCIPinfinity(scip), 1);
-    terms.AddConstraintTo(scip, -SCIPinfinity(scip), 0, {t}, {-1});
+    terms.AddLinear(t, -1);
+    terms.AddConstraintTo(scip, -SCIPinfinity(scip), 0);
   }
   AddConstraints(scip, prog, x);
   AddSemidefiniteConstraints(scip, prog, x);
@@ -466,7 +482,7 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
   const SCIP_STATUS status = SCIPgetStatus(scip);
   details.status = SCIPstatusName(status);
   details.solve_time = SCIPgetSolvingTime(scip);
-  details.objective_bound = SCIPgetDualbound(scip);
+  details.objective_bound = FromScipBound(scip, SCIPgetDualbound(scip));
   result->set_solution_result(ConvertStatus(status));
   if (status == SCIP_STATUS_UNBOUNDED) {
     result->set_optimal_cost(MathematicalProgram::kUnboundedCost);

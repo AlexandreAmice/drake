@@ -11,5 +11,9 @@ def scip_internal_repository(
         sha256 = "e766826408f2a653b67943804914429c2ac883a68e1a014d6aef3bf755433599",  # noqa
         build_file = ":package.BUILD.bazel",
         patches = [":patches/visibility.patch"],
+        # Ignore conditional feature settings when reading upstream versions.
+        patch_cmds = [
+            "grep '^set(SCIP_VERSION_' CMakeLists.txt > version.cmake",
+        ],
         mirrors = mirrors,
     )

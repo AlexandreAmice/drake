@@ -3,6 +3,7 @@
 load("@drake//tools/install:install.bzl", "install")
 load("@drake//tools/skylark:cc.bzl", "cc_library")
 load("@drake//tools/workspace:cmake_configure_file.bzl", "cmake_configure_file")
+load("@drake//tools/workspace:generate_file.bzl", "generate_file")
 
 licenses(["notice"])  # Apache-2.0
 
@@ -13,19 +14,16 @@ cmake_configure_file(
     name = "configure",
     src = "src/soplex/config.h.in",
     out = "src/soplex/config.h",
+    cmakelists = ["version.cmake"],
     defines = [
         "CMAKE_BUILD_TYPE=Release",
-        "SOPLEX_VERSION_MAJOR=8",
-        "SOPLEX_VERSION_MINOR=1",
-        "SOPLEX_VERSION_PATCH=1",
         "SOPLEX_WITH_SYSTEM_FMT",
     ],
 )
 
-genrule(
-    name = "git_hash",
-    outs = ["src/soplex/git_hash.cpp"],
-    cmd = """echo '#define SPX_GITHASH "unknown"' > $@""",
+generate_file(
+    name = "src/soplex/git_hash.cpp",
+    content = '#define SPX_GITHASH "unknown"\n',
 )
 
 cc_library(
@@ -41,7 +39,7 @@ cc_library(
         "src/soplex.h",
         "src/soplex.hpp",
         ":configure",
-        ":git_hash",
+        ":src/soplex/git_hash.cpp",
     ],
     copts = [
         "-DNDEBUG",
