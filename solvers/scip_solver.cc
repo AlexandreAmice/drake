@@ -228,18 +228,29 @@ void AddCone(SCIP* scip, const std::vector<SCIP_VAR*>& x,
 
 // SCIP-SDP represents sum_i x_i A_i - A_0 ⪰ 0 using the nonzero
 // lower-triangular entries of each symmetric matrix.
-struct SdpMatrix {
-  std::vector<int> rows;
-  std::vector<int> cols;
-  std::vector<double> values;
+class SdpMatrix {
+ public:
+  DRAKE_NO_COPY_NO_MOVE_NO_ASSIGN(SdpMatrix);
+  SdpMatrix() = default;
 
   void Add(int row, int col, double value) {
-    if (value != 0) {
-      rows.push_back(row);
-      cols.push_back(col);
-      values.push_back(value);
-    }
+    if (value == 0) return;
+    rows_.push_back(row);
+    cols_.push_back(col);
+    values_.push_back(value);
   }
+
+  int size() const { return static_cast<int>(values_.size()); }
+
+  // SCIPcreateConsSdp requires mutable pointers.
+  int* mutable_rows() { return rows_.data(); }
+  int* mutable_cols() { return cols_.data(); }
+  double* mutable_values() { return values_.data(); }
+
+ private:
+  std::vector<int> rows_;
+  std::vector<int> cols_;
+  std::vector<double> values_;
 };
 
 struct SdpBlock {
@@ -255,18 +266,18 @@ struct SdpBlock {
     int total = 0;
     for (auto& [index, matrix] : coefficients) {
       vars.push_back(x[index]);
-      counts.push_back(matrix.values.size());
+      counts.push_back(matrix.size());
       total += counts.back();
-      rows.push_back(matrix.rows.data());
-      cols.push_back(matrix.cols.data());
-      values.push_back(matrix.values.data());
+      rows.push_back(matrix.mutable_rows());
+      cols.push_back(matrix.mutable_cols());
+      values.push_back(matrix.mutable_values());
     }
     SCIP_CONS* cons{};
     Check(SCIPcreateConsSdp(scip, &cons, "", vars.size(), total, size,
                             counts.data(), cols.data(), rows.data(),
-                            values.data(), vars.data(), constant.values.size(),
-                            constant.cols.data(), constant.rows.data(),
-                            constant.values.data(), false));
+                            values.data(), vars.data(), constant.size(),
+                            constant.mutable_cols(), constant.mutable_rows(),
+                            constant.mutable_values(), false));
     AddConstraint(scip, cons);
   }
 };
