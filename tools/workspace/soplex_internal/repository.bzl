@@ -11,5 +11,9 @@ def soplex_internal_repository(
         sha256 = "a92cab8330f3fef1e393da6b430254d8e447295fa2b62e1c18f0481777b270d0",  # noqa
         build_file = ":package.BUILD.bazel",
         patches = [":patches/visibility.patch"],
+        # Ignore conditional feature settings when reading upstream versions.
+        patch_cmds = [
+            "grep '^set(SOPLEX_VERSION_' CMakeLists.txt > version.cmake",
+        ],
         mirrors = mirrors,
     )
