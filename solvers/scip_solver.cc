@@ -188,10 +188,17 @@ class QuadraticTerms {
   std::vector<double> coefficients_;
 };
 
+enum class Cone { kLorentz, kRotated, kNormCost };
+
 // An optional SCIP relaxator. Reuse a continuous copy of the lifted MISOCP
 // throughout the tree. Only its variable bounds change at each node.
+// TODO(Alexandre.Amice): Build the relaxation from Drake's linear rows and
+// lifted cones in one step, then attach the fully initialized callback to SCIP.
 class ClarabelRelaxation {
  public:
+  DRAKE_NO_COPY_NO_MOVE_NO_ASSIGN(ClarabelRelaxation);
+  ClarabelRelaxation() = default;
+
   // Register the native frequency and priority parameters before SetOptions.
   // Defer allocating the model until we know that it will be used.
   static SCIP_RELAX* Register(SCIP* scip) {
@@ -225,8 +232,8 @@ class ClarabelRelaxation {
   }
 
   // Capture the cone coordinates before SCIP presolves the problem.
-  void RecordCone(const std::vector<SCIP_VAR*>& vars, bool rotated) {
-    cones_.push_back({vars, rotated, std::nullopt});
+  void RecordCone(const std::vector<SCIP_VAR*>& vars, Cone kind) {
+    cones_.push_back({vars, kind, std::nullopt});
   }
 
   void Initialize(SCIP* scip, ScipSolverDetails* details) {
@@ -256,8 +263,8 @@ class ClarabelRelaxation {
       }
       const Eigen::Map<const Eigen::RowVectorXd> row(
           SCIPgetValsLinear(scip, cons), size);
-      const double lb = ToDouble(scip, SCIPgetLhsLinear(scip, cons));
-      const double ub = ToDouble(scip, SCIPgetRhsLinear(scip, cons));
+      const double lb = FromScipBound(scip, SCIPgetLhsLinear(scip, cons));
+      const double ub = FromScipBound(scip, SCIPgetRhsLinear(scip, cons));
       if (lb == ub) {
         program_.AddLinearEqualityConstraint(row, lb, columns);
       } else {
@@ -269,7 +276,7 @@ class ClarabelRelaxation {
       for (int i = 0; i < z.size(); ++i) {
         z[i] = x[SCIPvarGetProbindex(cone.vars[i])];
       }
-      if (cone.rotated) {
+      if (cone.kind == Cone::kRotated) {
         cone.binding = program_.AddRotatedLorentzConeConstraint(z);
       } else {
         cone.binding = program_.AddLorentzConeConstraint(z);
@@ -279,15 +286,9 @@ class ClarabelRelaxation {
   }
 
  private:
-  static double ToDouble(SCIP* scip, double value) {
-    return SCIPisInfinity(scip, std::abs(value))
-               ? std::copysign(std::numeric_limits<double>::infinity(), value)
-               : value;
-  }
-
   struct ConeData {
     std::vector<SCIP_VAR*> vars;
-    bool rotated;
+    Cone kind{Cone::kLorentz};
     std::optional<Binding<Constraint>> binding;
   };
 
@@ -297,14 +298,15 @@ class ClarabelRelaxation {
   // approximate or presolve has rescaled the objective.
   static SCIP_RETCODE AddCut(SCIP* scip, ConeData* cone, Eigen::VectorXd y,
                              SCIP_RESULT* result, int* count) {
-    const int head = cone->rotated ? 2 : 1;
+    const bool rotated = cone->kind == Cone::kRotated;
+    const int head = rotated ? 2 : 1;
     if (!y.allFinite() || y.head(head).minCoeff() <= SCIPepsilon(scip)) {
       return SCIP_OKAY;
     }
     y /= y.head(head).maxCoeff();
     if (SCIPisZero(scip, y.head(head).minCoeff())) return SCIP_OKAY;
     // For z₀ z₁ >= ||z_tail||² the dual has 4 y₀ y₁ >= ||y_tail||².
-    const double radius = cone->rotated ? 2 * std::sqrt(y[0] * y[1]) : 1;
+    const double radius = rotated ? 2 * std::sqrt(y[0] * y[1]) : 1;
     auto tail = y.tail(y.size() - head);
     const double norm = tail.stableNorm();
     if (!std::isfinite(norm) || SCIPisZero(scip, norm)) return SCIP_OKAY;
@@ -332,8 +334,8 @@ class ClarabelRelaxation {
     for (int i = 0; i < n; ++i) {
       SCIP_VAR* var = SCIPvarGetTransVar(vars_[i]);
       if (var == nullptr) return SCIP_OKAY;
-      lb[i] = ToDouble(scip, SCIPcomputeVarLbLocal(scip, var));
-      ub[i] = ToDouble(scip, SCIPcomputeVarUbLocal(scip, var));
+      lb[i] = FromScipBound(scip, SCIPcomputeVarLbLocal(scip, var));
+      ub[i] = FromScipBound(scip, SCIPcomputeVarUbLocal(scip, var));
       if (lb[i] > ub[i]) return SCIP_OKAY;
     }
     bounds_->set_bounds(lb, ub);
@@ -406,13 +408,11 @@ class ClarabelRelaxation {
   SCIP_Longint last_node_{-1};
   ScipSolverDetails* details_{};
   MathematicalProgram program_;
-  ClarabelSolver solver_;
+  const ClarabelSolver solver_;
   std::vector<SCIP_VAR*> vars_;
   std::vector<ConeData> cones_;
   std::shared_ptr<BoundingBoxConstraint> bounds_;
 };
-
-enum class Cone { kLorentz, kRotated, kNormCost };
 
 // Introduce z = A*x + b. For a norm cost, introduce a separate epigraph
 // variable t. For a cone constraint the leading entry (or pair) of z plays
@@ -452,7 +452,7 @@ void AddCone(SCIP* scip, const std::vector<SCIP_VAR*>& x,
     AddConstraint(scip, cons);
     if (relaxation && head == 0) z.insert(z.begin(), t);
   }
-  if (relaxation) relaxation->RecordCone(z, cone == Cone::kRotated);
+  if (relaxation) relaxation->RecordCone(z, cone);
 }
 
 // SCIP-SDP represents sum_i x_i A_i - A_0 ⪰ 0 using the nonzero
