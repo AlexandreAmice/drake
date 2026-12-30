@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -104,8 +105,14 @@ void AddConstraint(SCIP* scip, SCIP_CONS* cons) {
   Check(SCIPaddCons(scip, cons));
 }
 
-double BoundValue(SCIP* scip, double value) {
+double ToScipBound(SCIP* scip, double value) {
   return std::isinf(value) ? std::copysign(SCIPinfinity(scip), value) : value;
+}
+
+double FromScipBound(SCIP* scip, double value) {
+  return SCIPisInfinity(scip, std::abs(value))
+             ? std::copysign(std::numeric_limits<double>::infinity(), value)
+             : value;
 }
 
 // Add lb <= A*x <= ub, or lb <= A*x - z <= ub when z is supplied.
@@ -132,8 +139,8 @@ void AddRows(SCIP* scip, const std::vector<SCIP_VAR*>& x,
     }
     SCIP_CONS* cons{};
     Check(SCIPcreateConsBasicLinear(scip, &cons, "", vars.size(), vars.data(),
-                                    coeffs.data(), BoundValue(scip, lb[i]),
-                                    BoundValue(scip, ub[i])));
+                                    coeffs.data(), ToScipBound(scip, lb[i]),
+                                    ToScipBound(scip, ub[i])));
     AddConstraint(scip, cons);
   }
 }
@@ -159,7 +166,7 @@ struct QuadraticTerms {
     Check(SCIPcreateConsBasicQuadraticNonlinear(
         scip, &cons, "", linear.size(), linear.data(), weights.data(),
         first.size(), first.data(), second.data(), coefficients.data(),
-        BoundValue(scip, lb), BoundValue(scip, ub)));
+        ToScipBound(scip, lb), ToScipBound(scip, ub)));
     AddConstraint(scip, cons);
   }
 };
@@ -286,6 +293,8 @@ SolutionResult ConvertStatus(SCIP_STATUS status) {
     case SCIP_STATUS_TOTALNODELIMIT:
     case SCIP_STATUS_STALLNODELIMIT:
     case SCIP_STATUS_TIMELIMIT:
+    case SCIP_STATUS_PRIMALLIMIT:
+    case SCIP_STATUS_DUALLIMIT:
     case SCIP_STATUS_SOLLIMIT:
     case SCIP_STATUS_BESTSOLLIMIT:
     case SCIP_STATUS_RESTARTLIMIT:
@@ -344,7 +353,7 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
       return;
     }
     x.push_back(AddVariable(
-        scip, BoundValue(scip, lb[i]), BoundValue(scip, ub[i]), cost[i],
+        scip, ToScipBound(scip, lb[i]), ToScipBound(scip, ub[i]), cost[i],
         binary ? SCIP_VARTYPE_BINARY : SCIP_VARTYPE_CONTINUOUS));
   }
 
@@ -365,7 +374,7 @@ void ScipSolver::DoSolve2(const MathematicalProgram& prog,
   const SCIP_STATUS status = SCIPgetStatus(scip);
   details.status = SCIPstatusName(status);
   details.solve_time = SCIPgetSolvingTime(scip);
-  details.objective_bound = SCIPgetDualbound(scip);
+  details.objective_bound = FromScipBound(scip, SCIPgetDualbound(scip));
   result->set_solution_result(ConvertStatus(status));
   if (status == SCIP_STATUS_UNBOUNDED) {
     result->set_optimal_cost(MathematicalProgram::kUnboundedCost);
